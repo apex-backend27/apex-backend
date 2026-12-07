@@ -1484,8 +1484,7 @@ app.get('/api/user/referrals', authenticate, async (req, res) => {
         };
         const record = (value, level, parent) => {
             const key = norm(value && (value.telefono || value.id || value.codigo_referido));
-            const db = rowByKey.get(key);
-            if (!db || !db.id) return null;
+            const db = rowByKey.get(key) || {};
             return { id: db.telefono || value.telefono || value.id, telefono: db.telefono || value.telefono || value.id,
                 nombre: [db.nombre || value.nombre, db.apellido || value.apellido].filter(Boolean).join(' ') || value.name || 'Sin nombre',
                 plan: planRealDesdeDatos(db.id ? db : null, db.id ? {} : value), plan_amount: Number(db.id ? db.plan_amount : (value.plan_amount || 0)),
@@ -2954,16 +2953,8 @@ app.post('/api/user/plan/purchase', authenticate, async (req, res) => {
             if (planIndex <= currentIndex) throw new Error('Ya tienes este plan o uno superior');
             if (targetRank !== currentRank + 1) throw new Error('Debes subir al siguiente nivel en orden');
             if (Number(u.nivel_autorizado || 0) < targetRank) {
-                const history = Array.isArray(u.historial_detallado) ? u.historial_detallado : [];
-                const pending = history.find(x => x && x.tipo === 'plan_autorizacion' && x.estado === 'pendiente' && Number(x.nivelSolicitado) === targetRank);
-                if (pending) {
-                    await client.query('ROLLBACK');
-                    return res.status(202).json({ message: 'Solicitud de autorización pendiente', pending: true, status: 'pending_authorization', plan });
-                }
-                history.push({ tipo: 'plan_autorizacion', concepto: 'Solicitud de autorización: ' + plan.name, plan: plan.name, nivelSolicitado: targetRank, fecha: new Date().toISOString(), estado: 'pendiente' });
-                const requested = await client.query('UPDATE users SET historial_detallado = $1::jsonb WHERE id = $2 RETURNING *', [JSON.stringify(history), req.userId]);
-                await client.query('COMMIT');
-                return res.status(202).json({ message: 'Solicitud de autorización enviada', pending: true, status: 'pending_authorization', user: requested.rows[0], plan });
+                await client.query('ROLLBACK');
+                return res.status(403).json({ error: 'Necesitas autorización del administrador para subir a ' + plan.name });
             }
         } else if (targetRank !== 1) {
             await client.query('ROLLBACK');
@@ -2988,54 +2979,11 @@ app.post('/api/admin/user/:id/pause', authenticate, isAdmin, async (req, res) =>
 });
 
 app.post('/api/admin/user/:id/authorize-plan', authenticate, isAdmin, async (req, res) => {
-    const action = String(req.body?.action || '').toLowerCase();
-    const client = await pool.connect();
-    try {
-        await client.query('BEGIN');
-        const q = await client.query('SELECT * FROM users WHERE id = $1 FOR UPDATE', [req.params.id]);
-        if (!q.rows.length) throw new Error('Usuario no encontrado');
-        const u = q.rows[0];
-        const history = Array.isArray(u.historial_detallado) ? u.historial_detallado : [];
-        const index = [...history].map((x, i) => ({ x, i })).reverse().find(v => v.x && v.x.tipo === 'plan_autorizacion' && v.x.estado === 'pendiente');
-        if (action === 'approve' || action === 'reject') {
-            if (!index) throw new Error('No hay una solicitud de autorización pendiente');
-            const item = history[index.i];
-            if (action === 'approve') {
-                const level = Number(item.nivelSolicitado || req.body.level || 0);
-                if (!Number.isInteger(level) || level < 1 || level > 100) throw new Error('Nivel de autorización inválido');
-                const catalog = await apexReadCatalog();
-                const base = (catalog.base || []).filter(x => x.visible !== false && !x.agotado).slice().sort((a,b) => Number(a.position || 0) - Number(b.position || 0));
-                const target = base.find(x => String(x.name).toLowerCase() === String(item.plan || '').toLowerCase()) || base[level - 1];
-                if (!target) throw new Error('El plan solicitado ya no está disponible');
-                const currentIndex = base.findIndex(x => String(x.name).toLowerCase() === String(u.plan || '').toLowerCase());
-                const currentPlan = currentIndex >= 0 ? base[currentIndex] : null;
-                const targetIndex = base.findIndex(x => String(x.name).toLowerCase() === String(target.name).toLowerCase());
-                if (targetIndex < 0 || targetIndex !== currentIndex + 1) throw new Error('La solicitud ya no corresponde al siguiente plan');
-                const cost = Math.max(0, Number(target.amount || 0) - Number(currentPlan?.amount || 0));
-                const balance = Number(u.balance || 0);
-                if (balance < cost) throw new Error('El usuario ya no tiene saldo suficiente para este plan');
-                item.estado = 'aprobado'; item.fechaRespuesta = new Date().toISOString(); item.montoDescontado = cost;
-                history[index.i] = item;
-                history.push({ tipo: 'compra_plan', monto: -cost, concepto: 'Compra aprobada: ' + target.name, plan: target.name, montoPlan: Number(target.amount || 0), diferencia: cost, fecha: new Date().toISOString(), estado: 'aprobado' });
-                const result = await client.query('UPDATE users SET balance = $1, plan = $2, plan_amount = $3, daily_earnings = $4, nivel_autorizado = 0, historial_detallado = $5::jsonb WHERE id = $6 RETURNING *', [balance - cost, target.name, Number(target.amount || 0), Number(target.daily || 0), JSON.stringify(history), u.id]);
-                await apexGrantPlatformAccess(client, u.id, 365);
-                await client.query('COMMIT');
-                try { await crearNotificacion({ userId: u.id, tipo: 'plan', titulo: 'Plan aprobado y activado', descripcion: `Tu plan ${target.name} fue aprobado y activado. Se descontaron ${cost.toFixed(2)} USDT.`, accion: 'informativa', entidadId: `plan-aprobado:${u.id}:${Date.now()}`, metadata: { plan: target.name, cost } }); } catch (_) {}
-                return res.json({ message: 'Solicitud aprobada, plan activado y saldo descontado', user: result.rows[0], request: item, plan: target, cost });
-            }
-            item.estado = 'rechazado'; item.fechaRespuesta = new Date().toISOString();
-            history[index.i] = item;
-            const rejected = await client.query('UPDATE users SET historial_detallado = $1::jsonb WHERE id = $2 RETURNING *', [JSON.stringify(history), u.id]);
-            await client.query('COMMIT');
-            return res.json({ message: 'Solicitud rechazada', user: rejected.rows[0], request: item });
-        }
-        const level = Number(req.body.level || 0);
-        if (!Number.isInteger(level) || level < 0 || level > 100) throw new Error('Nivel de autorización inválido');
-        const result = await client.query('UPDATE users SET nivel_autorizado = $1 WHERE id = $2 RETURNING *', [level, u.id]);
-        await client.query('COMMIT');
-        res.json({ message: 'Autorización actualizada', user: result.rows[0] });
-    } catch (error) { try { await client.query('ROLLBACK'); } catch (_) {} res.status(400).json({ error: error.message || 'No se pudo procesar la autorización' }); }
-    finally { client.release(); }
+    const level = Number(req.body.level || 0);
+    if (!Number.isInteger(level) || level < 0 || level > 5) return res.status(400).json({ error: 'Nivel de autorización inválido' });
+    const result = await pool.query('UPDATE users SET nivel_autorizado = $1 WHERE id = $2 RETURNING *', [level, req.params.id]);
+    if (!result.rows.length) return res.status(404).json({ error: 'Usuario no encontrado' });
+    res.json({ message: 'Autorización actualizada', user: result.rows[0] });
 });
 
 
