@@ -2954,8 +2954,16 @@ app.post('/api/user/plan/purchase', authenticate, async (req, res) => {
             if (planIndex <= currentIndex) throw new Error('Ya tienes este plan o uno superior');
             if (targetRank !== currentRank + 1) throw new Error('Debes subir al siguiente nivel en orden');
             if (Number(u.nivel_autorizado || 0) < targetRank) {
-                await client.query('ROLLBACK');
-                return res.status(403).json({ error: 'Necesitas autorización del administrador para subir a ' + plan.name });
+                const history = Array.isArray(u.historial_detallado) ? u.historial_detallado : [];
+                const pending = history.find(x => x && x.tipo === 'plan_autorizacion' && x.estado === 'pendiente' && Number(x.nivelSolicitado) === targetRank);
+                if (pending) {
+                    await client.query('ROLLBACK');
+                    return res.status(202).json({ message: 'Solicitud de autorización pendiente', pending: true, status: 'pending_authorization', plan });
+                }
+                history.push({ tipo: 'plan_autorizacion', concepto: 'Solicitud de autorización: ' + plan.name, plan: plan.name, nivelSolicitado: targetRank, fecha: new Date().toISOString(), estado: 'pendiente' });
+                const requested = await client.query('UPDATE users SET historial_detallado = $1::jsonb WHERE id = $2 RETURNING *', [JSON.stringify(history), req.userId]);
+                await client.query('COMMIT');
+                return res.status(202).json({ message: 'Solicitud de autorización enviada', pending: true, status: 'pending_authorization', user: requested.rows[0], plan });
             }
         } else if (targetRank !== 1) {
             await client.query('ROLLBACK');
@@ -2980,11 +2988,40 @@ app.post('/api/admin/user/:id/pause', authenticate, isAdmin, async (req, res) =>
 });
 
 app.post('/api/admin/user/:id/authorize-plan', authenticate, isAdmin, async (req, res) => {
-    const level = Number(req.body.level || 0);
-    if (!Number.isInteger(level) || level < 0 || level > 100) return res.status(400).json({ error: 'Nivel de autorización inválido' });
-    const result = await pool.query('UPDATE users SET nivel_autorizado = $1 WHERE id = $2 RETURNING *', [level, req.params.id]);
-    if (!result.rows.length) return res.status(404).json({ error: 'Usuario no encontrado' });
-    res.json({ message: 'Autorización actualizada', user: result.rows[0] });
+    const action = String(req.body?.action || '').toLowerCase();
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const q = await client.query('SELECT * FROM users WHERE id = $1 FOR UPDATE', [req.params.id]);
+        if (!q.rows.length) throw new Error('Usuario no encontrado');
+        const u = q.rows[0];
+        const history = Array.isArray(u.historial_detallado) ? u.historial_detallado : [];
+        const index = [...history].map((x, i) => ({ x, i })).reverse().find(v => v.x && v.x.tipo === 'plan_autorizacion' && v.x.estado === 'pendiente');
+        if (action === 'approve' || action === 'reject') {
+            if (!index) throw new Error('No hay una solicitud de autorización pendiente');
+            const item = history[index.i];
+            if (action === 'approve') {
+                const level = Number(item.nivelSolicitado || req.body.level || 0);
+                if (!Number.isInteger(level) || level < 1 || level > 100) throw new Error('Nivel de autorización inválido');
+                item.estado = 'aprobado'; item.fechaRespuesta = new Date().toISOString();
+                history[index.i] = item;
+                const result = await client.query('UPDATE users SET nivel_autorizado = $1, historial_detallado = $2::jsonb WHERE id = $3 RETURNING *', [level, JSON.stringify(history), u.id]);
+                await client.query('COMMIT');
+                return res.json({ message: 'Solicitud aprobada', user: result.rows[0], request: item });
+            }
+            item.estado = 'rechazado'; item.fechaRespuesta = new Date().toISOString();
+            history[index.i] = item;
+            const rejected = await client.query('UPDATE users SET historial_detallado = $1::jsonb WHERE id = $2 RETURNING *', [JSON.stringify(history), u.id]);
+            await client.query('COMMIT');
+            return res.json({ message: 'Solicitud rechazada', user: rejected.rows[0], request: item });
+        }
+        const level = Number(req.body.level || 0);
+        if (!Number.isInteger(level) || level < 0 || level > 100) throw new Error('Nivel de autorización inválido');
+        const result = await client.query('UPDATE users SET nivel_autorizado = $1 WHERE id = $2 RETURNING *', [level, u.id]);
+        await client.query('COMMIT');
+        res.json({ message: 'Autorización actualizada', user: result.rows[0] });
+    } catch (error) { try { await client.query('ROLLBACK'); } catch (_) {} res.status(400).json({ error: error.message || 'No se pudo procesar la autorización' }); }
+    finally { client.release(); }
 });
 
 
