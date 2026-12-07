@@ -2931,31 +2931,44 @@ app.post('/api/user/withdraw', authenticate, async (req, res) => {
 
 app.post('/api/user/plan/purchase', authenticate, async (req, res) => {
     await ensureApexPlansV2();
-    const plan = PLANES_APEX[req.body.plan];
-    if (!plan || plan.comingSoon) return res.status(400).json({ error: 'Este plan estará disponible próximamente' });
+    const requestedName = String(req.body?.plan || '').trim();
+    if (!requestedName) return res.status(400).json({ error: 'Debes seleccionar un plan' });
+    const catalog = await apexReadCatalog();
+    const base = (catalog.base || []).filter(x => x.visible !== false && !x.agotado)
+        .slice().sort((a, b) => Number(a.position || 0) - Number(b.position || 0));
+    const planIndex = base.findIndex(x => String(x.name).toLowerCase() === requestedName.toLowerCase());
+    if (planIndex < 0) return res.status(400).json({ error: 'Este plan no está disponible actualmente' });
+    const plan = base[planIndex];
+    const targetRank = planIndex + 1;
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
         const current = await client.query('SELECT * FROM users WHERE id = $1 FOR UPDATE', [req.userId]);
+        if (!current.rows.length) throw new Error('Usuario no encontrado');
         const u = current.rows[0];
-        const currentPlanName = normalizarPlan(u.plan);
-        const targetPlanName = normalizarPlan(req.body.plan);
-        const planRanks = {'Sin plan':0, 'Temporal':1, 'Trader':2, 'Analista':3, 'Gestor':4, 'Master':5, 'Elite':6};
-        const currentRank = Number(planRanks[currentPlanName] || 0);
-        const targetRank = Number(planRanks[targetPlanName] || 0);
-        if (currentRank > 0 && targetRank === currentRank + 1 && Number(u.nivel_autorizado || 0) < targetRank) {
+        const currentName = String(u.plan || '').trim();
+        const currentIndex = base.findIndex(x => String(x.name).toLowerCase() === currentName.toLowerCase());
+        const currentRank = currentIndex >= 0 ? currentIndex + 1 : 0;
+        if (currentName && currentName.toLowerCase() !== 'sin plan' && currentName.toLowerCase() !== 'ninguno') {
+            if (planIndex <= currentIndex) throw new Error('Ya tienes este plan o uno superior');
+            if (targetRank !== currentRank + 1) throw new Error('Debes subir al siguiente nivel en orden');
+            if (Number(u.nivel_autorizado || 0) < targetRank) {
+                await client.query('ROLLBACK');
+                return res.status(403).json({ error: 'Necesitas autorización del administrador para subir a ' + plan.name });
+            }
+        } else if (targetRank !== 1) {
             await client.query('ROLLBACK');
-            return res.status(403).json({ error: 'Necesitas autorización del administrador para subir a ' + targetPlanName });
+            return res.status(403).json({ error: 'Primero debes adquirir el plan inicial: ' + base[0].name });
         }
+        const amount = Math.max(0, Number(plan.amount || 0));
         const balance = Number(u.balance || 0);
-        if (balance < plan.amount) { await client.query('ROLLBACK'); return res.status(400).json({ error: 'Saldo insuficiente' }); }
-        if (u.plan && u.plan !== 'Sin plan' && Number(u.plan_amount || 0) >= plan.amount) { await client.query('ROLLBACK'); return res.status(400).json({ error: 'Ya tienes este plan o uno superior' }); }
-        const history = await registrarMovimiento(client, req.userId, 'compra_plan', -plan.amount, 'Compra del plan ' + req.body.plan, { plan: req.body.plan });
-        const updated = await client.query('UPDATE users SET balance = $1, plan = $2, plan_amount = $3, daily_earnings = $4, nivel_autorizado = 0, historial_detallado = $5 WHERE id = $6 RETURNING *', [balance - plan.amount, req.body.plan, plan.amount, plan.daily, JSON.stringify(history), req.userId]);
+        if (balance < amount) { await client.query('ROLLBACK'); return res.status(400).json({ error: 'Saldo insuficiente' }); }
+        const history = await registrarMovimiento(client, req.userId, 'compra_plan', -amount, 'Compra del plan ' + plan.name, { plan: plan.name });
+        const updated = await client.query('UPDATE users SET balance = $1, plan = $2, plan_amount = $3, daily_earnings = $4, nivel_autorizado = 0, historial_detallado = $5 WHERE id = $6 RETURNING *', [balance - amount, plan.name, amount, Number(plan.daily || 0), JSON.stringify(history), req.userId]);
         await apexGrantPlatformAccess(client, req.userId, 365);
         await client.query('COMMIT');
-        res.json({ message: 'Plan adquirido', user: updated.rows[0] });
-    } catch (error) { await client.query('ROLLBACK'); console.error(error); res.status(500).json({ error: 'No se pudo adquirir el plan' }); } finally { client.release(); }
+        res.json({ message: 'Plan adquirido', user: updated.rows[0], plan });
+    } catch (error) { try { await client.query('ROLLBACK'); } catch (_) {} console.error(error); res.status(error.message?.includes('autorización') || error.message?.includes('siguiente') || error.message?.includes('Primero') ? 403 : 400).json({ error: error.message || 'No se pudo adquirir el plan' }); } finally { client.release(); }
 });
 
 app.post('/api/admin/user/:id/pause', authenticate, isAdmin, async (req, res) => {
