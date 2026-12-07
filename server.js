@@ -1484,7 +1484,8 @@ app.get('/api/user/referrals', authenticate, async (req, res) => {
         };
         const record = (value, level, parent) => {
             const key = norm(value && (value.telefono || value.id || value.codigo_referido));
-            const db = rowByKey.get(key) || {};
+            const db = rowByKey.get(key);
+            if (!db || !db.id) return null;
             return { id: db.telefono || value.telefono || value.id, telefono: db.telefono || value.telefono || value.id,
                 nombre: [db.nombre || value.nombre, db.apellido || value.apellido].filter(Boolean).join(' ') || value.name || 'Sin nombre',
                 plan: planRealDesdeDatos(db.id ? db : null, db.id ? {} : value), plan_amount: Number(db.id ? db.plan_amount : (value.plan_amount || 0)),
