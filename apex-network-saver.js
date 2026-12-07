@@ -24,7 +24,7 @@
   }
 
   window.fetch = function (input, init) {
-    if (!isCacheable(input, init)) return originalFetch(input, init);
+    if (!isCacheable(input, init)) { var method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase(); return originalFetch(input, init).then(function (response) { if (method !== 'GET' && response && response.ok) cache.clear(); return response; }); }
     var url = typeof input === 'string' ? input : input.url;
     var key = url;
     var now = Date.now();

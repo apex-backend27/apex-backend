@@ -3003,11 +3003,25 @@ app.post('/api/admin/user/:id/authorize-plan', authenticate, isAdmin, async (req
             if (action === 'approve') {
                 const level = Number(item.nivelSolicitado || req.body.level || 0);
                 if (!Number.isInteger(level) || level < 1 || level > 100) throw new Error('Nivel de autorización inválido');
-                item.estado = 'aprobado'; item.fechaRespuesta = new Date().toISOString();
+                const catalog = await apexReadCatalog();
+                const base = (catalog.base || []).filter(x => x.visible !== false && !x.agotado).slice().sort((a,b) => Number(a.position || 0) - Number(b.position || 0));
+                const target = base.find(x => String(x.name).toLowerCase() === String(item.plan || '').toLowerCase()) || base[level - 1];
+                if (!target) throw new Error('El plan solicitado ya no está disponible');
+                const currentIndex = base.findIndex(x => String(x.name).toLowerCase() === String(u.plan || '').toLowerCase());
+                const currentPlan = currentIndex >= 0 ? base[currentIndex] : null;
+                const targetIndex = base.findIndex(x => String(x.name).toLowerCase() === String(target.name).toLowerCase());
+                if (targetIndex < 0 || targetIndex !== currentIndex + 1) throw new Error('La solicitud ya no corresponde al siguiente plan');
+                const cost = Math.max(0, Number(target.amount || 0) - Number(currentPlan?.amount || 0));
+                const balance = Number(u.balance || 0);
+                if (balance < cost) throw new Error('El usuario ya no tiene saldo suficiente para este plan');
+                item.estado = 'aprobado'; item.fechaRespuesta = new Date().toISOString(); item.montoDescontado = cost;
                 history[index.i] = item;
-                const result = await client.query('UPDATE users SET nivel_autorizado = $1, historial_detallado = $2::jsonb WHERE id = $3 RETURNING *', [level, JSON.stringify(history), u.id]);
+                history.push({ tipo: 'compra_plan', monto: -cost, concepto: 'Compra aprobada: ' + target.name, plan: target.name, montoPlan: Number(target.amount || 0), diferencia: cost, fecha: new Date().toISOString(), estado: 'aprobado' });
+                const result = await client.query('UPDATE users SET balance = $1, plan = $2, plan_amount = $3, daily_earnings = $4, nivel_autorizado = 0, historial_detallado = $5::jsonb WHERE id = $6 RETURNING *', [balance - cost, target.name, Number(target.amount || 0), Number(target.daily || 0), JSON.stringify(history), u.id]);
+                await apexGrantPlatformAccess(client, u.id, 365);
                 await client.query('COMMIT');
-                return res.json({ message: 'Solicitud aprobada', user: result.rows[0], request: item });
+                try { await crearNotificacion({ userId: u.id, tipo: 'plan', titulo: 'Plan aprobado y activado', descripcion: `Tu plan ${target.name} fue aprobado y activado. Se descontaron ${cost.toFixed(2)} USDT.`, accion: 'informativa', entidadId: `plan-aprobado:${u.id}:${Date.now()}`, metadata: { plan: target.name, cost } }); } catch (_) {}
+                return res.json({ message: 'Solicitud aprobada, plan activado y saldo descontado', user: result.rows[0], request: item, plan: target, cost });
             }
             item.estado = 'rechazado'; item.fechaRespuesta = new Date().toISOString();
             history[index.i] = item;
