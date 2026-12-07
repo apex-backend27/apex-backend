@@ -1174,3 +1174,8 @@ body:not(.apex-admin-ready) .main{visibility:hidden!important}
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();
 })();
 </script>
+
+<style id="apex-admin-stable-final-v4">body:not(.apex-admin-stable-v4) .main{visibility:hidden!important}</style>
+<script id="apex-admin-stable-final-v4">
+(function(){function ready(){document.body.classList.add('apex-admin-stable-v4');if(typeof switchTab==='function')switchTab('usuarios');if(typeof loadUsers==='function')loadUsers().then(function(f){if(Array.isArray(f)){users=f;saveUsers(f);if(typeof renderUsuarios==='function')renderUsuarios();if(typeof renderUsuariosActivos==='function')renderUsuariosActivos();if(typeof renderNiveles==='function')renderNiveles();}}).catch(function(){})}if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){setTimeout(ready,4300)},{once:true});else setTimeout(ready,4300)})();
+</script>
