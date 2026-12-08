@@ -699,7 +699,17 @@ function renderIngresoRow(e){var o=e.monto||0,a="💰";return"produccion"===e.ti
           return;
         }
 
-        // Las credenciales ya se actualizaron en el backend; no conservarlas en localStorage.
+        // Las credenciales ya se actualizaron en el backend. getUsers() devuelve copias
+        // parseadas, por lo que hay que limpiar también el objeto persistido antes de guardar.
+        var storedUsers = allUsers();
+        storedUsers.forEach(function (storedUser) {
+          if (String(storedUser.id) === editedId) {
+            delete storedUser.password;
+            delete storedUser.password_retiro;
+          }
+        });
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(storedUsers));
+        if (typeof usuariosCache !== 'undefined') usuariosCache = storedUsers;
         delete user.password;
         delete user.password_retiro;
         if (loginInput) loginInput.value = '';
@@ -1192,5 +1202,33 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
     renderPaused();
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){setTimeout(install,2300)});else setTimeout(install,2300);window.addEventListener('load',function(){setTimeout(install,2600)});setInterval(install,4000);
+})();
+</script>
+
+<script id="apex-no-stale-password-sync">
+(function () {
+  var originalSync = window.sincronizarUsuarioConBackend;
+  if (typeof originalSync !== 'function' || originalSync.__apexNoStalePasswordSync) return;
+  var protectedSync = function (phone) {
+    try {
+      var key = typeof STORAGE_KEY === 'string' ? STORAGE_KEY : 'apex_users';
+      var users = JSON.parse(localStorage.getItem(key) || '[]');
+      if (Array.isArray(users)) {
+        var target = users.find(function (user) { return String(user.telefono || '') === String(phone || ''); });
+        if (target) {
+          delete target.password;
+          delete target.password_retiro;
+          localStorage.setItem(key, JSON.stringify(users));
+          if (typeof usuariosCache !== 'undefined') usuariosCache = users;
+        }
+      }
+    } catch (error) {
+      console.error('No se pudo limpiar credenciales locales antes de sincronizar:', error);
+      return Promise.reject(error);
+    }
+    return originalSync.apply(this, arguments);
+  };
+  protectedSync.__apexNoStalePasswordSync = true;
+  window.sincronizarUsuarioConBackend = protectedSync;
 })();
 </script>
