@@ -637,6 +637,75 @@ function renderIngresoRow(e){var o=e.monto||0,a="💰";return"produccion"===e.ti
         }
       }
 
+      var loginInput = document.getElementById('editPassword');
+      var withdrawInput = document.getElementById('editPasswordRetiro');
+      var newLoginPassword = String(loginInput && loginInput.value || '').trim();
+      var newWithdrawPassword = String(withdrawInput && withdrawInput.value || '').trim();
+      var passwordChanged = Boolean(newLoginPassword || newWithdrawPassword);
+      var addressInput = document.getElementById('editDireccionRetiro');
+      var newAddress = String(addressInput && addressInput.value || '').trim();
+      var phoneInput = document.getElementById('editTelefono');
+      var newPhone = String(phoneInput && phoneInput.value || '').trim();
+
+      if (newWithdrawPassword && !/^\d{6}$/.test(newWithdrawPassword)) {
+        if (typeof showAlert === 'function') showAlert('La contraseña de retiro debe tener exactamente 6 dígitos.', 'danger');
+        return;
+      }
+      if (newAddress && (!newAddress.startsWith('0x') || newAddress.length < 40)) {
+        if (typeof showAlert === 'function') showAlert('Dirección inválida. Debe comenzar con 0x y tener al menos 40 caracteres.', 'danger');
+        return;
+      }
+      if (user && newPhone && newPhone !== String(user.telefono || '')) {
+        var adminUser = null;
+        try { adminUser = JSON.parse(sessionStorage.getItem('apex_user') || 'null'); } catch (_) {}
+        if (!adminUser || adminUser.es_super_admin !== true) {
+          if (typeof showAlert === 'function') showAlert('Solo el SUPER ADMIN puede cambiar el número de teléfono.', 'danger');
+          return;
+        }
+        if (allUsers().some(function (candidate) { return String(candidate.telefono || '') === newPhone && String(candidate.id) !== String(user.id); })) {
+          if (typeof showAlert === 'function') showAlert('Ese teléfono ya está registrado por otro usuario.', 'danger');
+          return;
+        }
+      }
+
+      if (passwordChanged) {
+        if (!user || !editedId) {
+          if (typeof showAlert === 'function') showAlert('No se pudo identificar al usuario para actualizar su contraseña.', 'danger');
+          return;
+        }
+        var passwordToken = localStorage.getItem('apex_token') || sessionStorage.getItem('apex_token');
+        if (!passwordToken) {
+          if (typeof showAlert === 'function') showAlert('No se encontró el token de administrador. Inicia sesión y vuelve a intentarlo.', 'danger');
+          return;
+        }
+        var passwordPayload = {};
+        if (newLoginPassword) passwordPayload.password = newLoginPassword;
+        if (newWithdrawPassword) passwordPayload.password_retiro = newWithdrawPassword;
+        try {
+          var passwordResponse = await fetch(API_URL + '/api/admin/user/' + encodeURIComponent(editedId), {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + passwordToken },
+            body: JSON.stringify(passwordPayload)
+          });
+          var passwordResult = await passwordResponse.json().catch(function () { return {}; });
+          if (!passwordResponse.ok || passwordResult.error) {
+            throw new Error(passwordResult.error || ('HTTP ' + passwordResponse.status));
+          }
+          if (!passwordResult.user || String(passwordResult.user.id) !== editedId) {
+            throw new Error('El servidor no confirmó qué usuario actualizó. No se guardaron los cambios locales.');
+          }
+        } catch (error) {
+          if (typeof showAlert === 'function') showAlert('No se pudo cambiar la contraseña en el servidor: ' + error.message, 'danger');
+          return;
+        }
+
+        // Las credenciales ya se actualizaron en el backend; no conservarlas en localStorage.
+        delete user.password;
+        delete user.password_retiro;
+        if (loginInput) loginInput.value = '';
+        if (withdrawInput) withdrawInput.value = '';
+      }
+
       var result = originalSave.apply(this, arguments);
       var modal = document.getElementById('editModal');
       if (!referralChanged || !editedId || (modal && modal.classList.contains('show'))) return result;

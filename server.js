@@ -194,9 +194,19 @@ const authenticate = async (req, res, next) => {
     if (!token) {
         return res.status(401).json({ error: 'Token no proporcionado' });
     }
-    
+
+    let decoded;
     try {
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
+        decoded = jwt.verify(token, process.env.JWT_SECRET);
+    } catch (error) {
+        if (error.name === 'TokenExpiredError') {
+            return res.status(401).json({ error: 'La sesión expiró. Vuelve a iniciar sesión.' });
+        }
+        console.warn('Token JWT rechazado:', error.name || error.message);
+        return res.status(401).json({ error: 'Token inválido. Vuelve a iniciar sesión.' });
+    }
+
+    try {
         const result = await pool.query(
             'SELECT * FROM users WHERE id = $1',
             [decoded.userId]
@@ -210,8 +220,8 @@ const authenticate = async (req, res, next) => {
         req.userId = decoded.userId;
         next();
     } catch (error) {
-        console.error('Error en autenticación:', error);
-        return res.status(401).json({ error: 'Token inválido' });
+        console.error('Error consultando usuario durante autenticación:', error);
+        return res.status(503).json({ error: 'No se pudo validar la sesión con la base de datos. Inténtalo nuevamente.' });
     }
 };
 
@@ -2656,8 +2666,19 @@ app.put('/api/admin/user/:id', authenticate, isAdmin, async (req, res) => {
                 updates.comision_retiro_porcentaje = pct;
             }
         }
-        if (updates.password) { updates.password_hash = await bcrypt.hash(String(updates.password), 10); delete updates.password; }
-        if (updates.password_retiro) { updates.password_retiro_hash = await bcrypt.hash(String(updates.password_retiro), 10); delete updates.password_retiro; }
+        if (Object.prototype.hasOwnProperty.call(updates, 'password')) {
+            const newPassword = updates.password == null ? '' : String(updates.password);
+            delete updates.password;
+            if (newPassword) updates.password_hash = await bcrypt.hash(newPassword, 10);
+        }
+        if (Object.prototype.hasOwnProperty.call(updates, 'password_retiro')) {
+            const newWithdrawPassword = updates.password_retiro == null ? '' : String(updates.password_retiro).trim();
+            delete updates.password_retiro;
+            if (newWithdrawPassword && !/^\d{6}$/.test(newWithdrawPassword)) {
+                return res.status(400).json({ error: 'La contraseña de retiro debe tener exactamente 6 dígitos' });
+            }
+            if (newWithdrawPassword) updates.password_retiro_hash = await bcrypt.hash(newWithdrawPassword, 10);
+        }
         
         const fields = [];
         const values = [];
@@ -2693,6 +2714,9 @@ app.put('/api/admin/user/:id', authenticate, isAdmin, async (req, res) => {
         const query = `UPDATE users SET ${fields.join(', ')} WHERE id = $${paramCount} RETURNING *`;
         
         const result = await pool.query(query, values);
+        if (result.rowCount === 0) {
+            return res.status(404).json({ error: 'Usuario no encontrado' });
+        }
         const savedUser = result.rows[0];
         res.json({ message: 'Usuario actualizado', user: publicUserData(savedUser) });
         
