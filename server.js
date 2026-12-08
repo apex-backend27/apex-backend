@@ -1526,12 +1526,25 @@ app.get('/api/user/referrals', authenticate, async (req, res) => {
 // ============================================================
 // CONFIGURACIÓN CENTRALIZADA DE TAREAS
 // ============================================================
-function normalizarPlan(plan) {
+function normalizarPlan(plan, planAmount) {
     const value = String(plan || '').trim().toLowerCase();
     const match = Object.keys(PLANES_APEX || {}).find(function(name) {
         return name.toLowerCase() === value || value.includes(name.toLowerCase());
     });
-    return match || null;
+    if (match) return match;
+
+    // "Temporal" fue renombrado a "Inicio" en el catálogo visible.
+    // Conservamos el nombre canónico interno para el cobro y sus puntos.
+    if (value === 'inicio') return 'Temporal';
+
+    // Respaldo para nombres editados/antiguos: identifica el plan por su monto.
+    const amount = Number(planAmount);
+    if (Number.isFinite(amount) && amount > 0) {
+        return Object.keys(PLANES_APEX || {}).find(function(name) {
+            return Number(PLANES_APEX[name].amount) === amount;
+        }) || null;
+    }
+    return null;
 }
 
 const tareasPorDefecto = [
@@ -1974,7 +1987,7 @@ app.post('/api/user/tasks/claim', authenticate, async (req, res) => {
         }
         // Cada una de las dos tareas necesarias representa 50%. La tercera es comodín.
         const porcentaje = Math.min(2, completadas.length) / 2;
-        const planNormalizado = normalizarPlan(u.plan);
+        const planNormalizado = normalizarPlan(u.plan, u.plan_amount);
         // El catálogo oficial es la fuente de verdad. No usar daily_earnings
         // almacenado porque puede contener valores antiguos o incorrectos.
         const planConfig = planNormalizado ? PLANES_APEX[planNormalizado] : null;
