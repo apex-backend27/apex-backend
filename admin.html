@@ -835,6 +835,52 @@ function renderIngresoRow(e){var o=e.monto||0,a="💰";return"produccion"===e.ti
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',install,{once:true});else install();
   window.addEventListener('load',install,{once:true});
 })();
+</script><style id="apex-paused-users-final-style">body:not(.apex-admin-ready) .main,body:not(.apex-admin-stable-v4) .main{visibility:visible!important}</style>
+<script id="apex-paused-users-final-v2">
+(function(){
+  'use strict';
+  function tokenTrue(v){return v===true||v===1||['true','1','si','sí','yes','t'].indexOf(String(v==null?'':v).toLowerCase().trim())>=0;}
+  function paused(u){return tokenTrue(u&&u.produccion_pausada);}
+  function active(u){return u&&!paused(u)&&u.cuenta_habilitada!==false&&!tokenTrue(u.es_admin)&&String(u.telefono||'')!=='admin';}
+  function users(){return typeof window.getUsers==='function'?(window.getUsers()||[]):[];}
+  function withUsers(list,fn){var old=window.getUsers;window.getUsers=function(){return list.slice()};try{return fn()}finally{window.getUsers=old}}
+  function renderInto(id,list){var body=document.getElementById(id);if(!body||typeof window.renderUsuarios!=='function')return;var oldId=body.id,main=document.getElementById('usersTableBody');if(main&&main!==body)main.id='apex-users-render-temp';body.id='usersTableBody';withUsers(list,function(){window.renderUsuarios()});body.id=oldId;if(main&&main!==body)main.id='usersTableBody';}
+  function addPausedTab(){
+    var root=document.getElementById('tab-usuarios'),tabs=root&&root.querySelector('.sub-tabs');
+    if(!root||!tabs)return;
+    var old=document.getElementById('usuarios-pausados');
+    if(!old){
+      var b=document.createElement('button');b.type='button';b.className='sub-tab';b.dataset.apexView='paused';b.textContent='⏸️ Usuarios Pausados';
+      var active=tabs.querySelector('[data-apex-view="active"]')||Array.from(tabs.querySelectorAll('button')).find(function(x){return /Usuarios Activos/i.test(x.textContent||'')});
+      tabs.insertBefore(b,active||null);
+      old=document.createElement('div');old.id='usuarios-pausados';old.className='sub-tab-content';old.innerHTML='<div class="card"><div class="card-title">⏸️ Usuarios Pausados</div><p style="font-size:12px;color:#9aabba;margin-bottom:10px">Estos usuarios conservan sus datos, pero no aparecen en tareas ni pueden hacer check-in o cobros mientras estén pausados.</p><div class="table-wrapper"><table><thead><tr><th>#</th><th>Nombre</th><th>Ref. por</th><th>Saldo</th><th>Plan</th><th>Acciones</th></tr></thead><tbody id="pausedUsersTableBody"><tr><td colspan="6" style="text-align:center;color:#999;padding:20px">Cargando...</td></tr></tbody></table></div></div></div>';
+      var activeBox=document.getElementById('usuarios-activos');activeBox?activeBox.after(old):root.appendChild(old);
+      b.onclick=function(){select('paused')};
+    }
+    var general=tabs.querySelector('[data-apex-view="general"]')||Array.from(tabs.querySelectorAll('button')).find(function(x){return /Lista/i.test(x.textContent||'')});
+    var act=tabs.querySelector('[data-apex-view="active"]')||Array.from(tabs.querySelectorAll('button')).find(function(x){return /Usuarios Activos/i.test(x.textContent||'')});
+    if(general)general.onclick=function(){select('general')};
+    if(act)act.onclick=function(){select('active')};
+    renderPaused();
+  }
+  function renderPaused(){renderInto('pausedUsersTableBody',users().filter(paused));}
+  function select(view){
+    var root=document.getElementById('tab-usuarios');if(!root)return;
+    root.querySelectorAll('.sub-tabs .sub-tab').forEach(function(b){b.classList.toggle('active',(view==='paused'&&b.dataset.apexView==='paused')||(view==='active'&&b.dataset.apexView==='active')||(view==='general'&&b.dataset.apexView==='general'));});
+    ['usuarios-lista','usuarios-activos','usuarios-pausados'].forEach(function(id){var e=document.getElementById(id);if(e)e.style.display=(id===(view==='paused'?'usuarios-pausados':view==='active'?'usuarios-activos':'usuarios-lista'))?'':'none';});
+    if(view==='paused')renderPaused();
+    else if(view==='active'&&typeof window.renderUsuariosActivos==='function'){var list=users().filter(active);withUsers(list,function(){window.renderUsuariosActivos()});}
+    else if(typeof window.renderUsuarios==='function')window.renderUsuarios();
+  }
+  function wrapTasks(){
+    ['renderTareasPendientes'].forEach(function(name){var native=window[name];if(typeof native!=='function'||native.__apexPausedFinal)return;var wrapped=function(){var list=users().filter(active);return withUsers(list,function(){return native.apply(this,arguments)});};wrapped.__apexPausedFinal=true;window[name]=wrapped;});
+  }
+  function wrapLoad(){var native=window.loadUsers;if(typeof native!=='function'||native.__apexPausedFinalLoad)return;var wrapped=function(){return Promise.resolve(native.apply(this,arguments)).then(function(result){setTimeout(function(){addPausedTab();renderPaused()},0);return result})};wrapped.__apexPausedFinalLoad=true;window.loadUsers=wrapped;}
+  function install(){wrapLoad();addPausedTab();wrapTasks();renderPaused();}
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){setTimeout(install,50)},{once:true});else setTimeout(install,50);
+  window.addEventListener('load',install,{once:true});
+  window.addEventListener('apex:data-changed',function(){setTimeout(install,30)});
+})();
 </script></body> </html>
 <style id="apex-final-structure-v6-style">
 #actividades-cupones,.apex-coupon-card,[onclick*='actividades","cupones'],[onclick*="abrirCupones"],[data-activity='cupones']{display:none!important}
