@@ -843,7 +843,8 @@ function renderIngresoRow(e){var o=e.monto||0,a="💰";return"produccion"===e.ti
     root.querySelectorAll('.sub-tabs .sub-tab').forEach(function(b){
       b.classList.toggle('active',(view==='paused'&&b.id==='usuariosPausadosTab')||(view==='active'&&b.dataset.apexView==='active')||(view==='general'&&b.dataset.apexView==='general'));
     });
-    ['usuarios-lista','usuarios-activos','usuarios-pausados'].forEach(function(id){var e=document.getElementById(id);if(e)e.style.display=(id===(view==='paused'?'usuarios-pausados':view==='active'?'usuarios-activos':'usuarios-lista'))?'':'none';});
+    var selected=view==='paused'?'usuarios-pausados':view==='active'?'usuarios-activos':'usuarios-lista';
+    ['usuarios-lista','usuarios-activos','usuarios-pausados'].forEach(function(id){var e=document.getElementById(id);if(e){var show=id===selected;e.style.display=show?'':'none';e.classList.toggle('active',show);}});
     if(view==='paused')renderPaused();
     else if(view==='active'&&typeof window.renderUsuariosActivos==='function')runFiltered(window.renderUsuariosActivos,function(a){return a.filter(active);});
     else if(typeof window.renderUsuarios==='function')runFiltered(window.renderUsuarios,function(a){return a.filter(active);});
