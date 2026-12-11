@@ -2015,9 +2015,17 @@ app.post('/api/user/tasks/claim', authenticate, async (req, res) => {
         // El catálogo oficial es la fuente de verdad. No usar daily_earnings
         // almacenado porque puede contener valores antiguos o incorrectos.
         const planConfig = planNormalizado ? PLANES_APEX[planNormalizado] : null;
-        const diario = Number(planConfig?.daily || 0);
+        // Algunas cuentas antiguas conservan nombres como "Inicio" que ya no
+        // aparecen en el catálogo fijo. En esos casos la cuenta sigue teniendo
+        // la ganancia diaria y el monto del plan guardados en sus propias columnas.
+        const diarioCatalogo = Number(planConfig?.daily || 0);
+        const diarioGuardado = Number(u.daily_earnings ?? u.ingreso_diario ?? u.ganancia_diaria ?? 0);
+        const diario = diarioCatalogo > 0 ? diarioCatalogo : diarioGuardado;
         const planText = String(u.plan || '').trim().toLowerCase();
-        const tienePlanActivo = (planText && planText !== 'sin plan' && diario > 0) || Boolean(planNormalizado);
+        const noPlan = new Set(['', 'sin plan', 'sin_plan', 'sin-plan', 'sinplan', 'no plan', 'no_plan', 'ninguno', 'ninguna', 'null', 'undefined', 'none', 'n/a', 'na', 'false', '0']);
+        const tieneNombrePlan = !noPlan.has(planText);
+        const tieneDatosPlan = diario > 0 || Number(u.plan_amount || 0) > 0;
+        const tienePlanActivo = tieneNombrePlan && tieneDatosPlan;
         if (!tienePlanActivo || diario <= 0) {
             await client.query('ROLLBACK');
             return res.status(400).json({ error: 'Necesitas adquirir un plan activo antes de cobrar tareas' });
