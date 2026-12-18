@@ -3064,7 +3064,9 @@ app.post('/api/admin/user/:id/authorize-plan', authenticate, isAdmin, async (req
                 const result = await client.query('UPDATE users SET balance = $1, plan = $2, plan_amount = $3, daily_earnings = $4, nivel_autorizado = 0, historial_detallado = $5::jsonb WHERE id = $6 RETURNING *', [balance - cost, target.name, Number(target.amount || 0), Number(target.daily || 0), JSON.stringify(history), u.id]);
                 await apexGrantPlatformAccess(client, u.id, 365);
                 await client.query('COMMIT');
-                try { await crearNotificacion({ userId: u.id, tipo: 'plan', titulo: 'Plan aprobado y activado', descripcion: `Tu plan ${target.name} fue aprobado y activado. Se descontaron ${cost.toFixed(2)} USDT.`, accion: 'informativa', entidadId: `plan-aprobado:${u.id}:${Date.now()}`, metadata: { plan: target.name, cost } }); } catch (_) {}
+                // La respuesta administrativa no debe esperar una notificación auxiliar.
+                // El saldo, plan e historial ya quedaron confirmados con COMMIT.
+                Promise.resolve().then(() => crearNotificacion({ userId: u.id, tipo: 'plan', titulo: 'Plan aprobado y activado', descripcion: `Tu plan ${target.name} fue aprobado y activado. Se descontaron ${cost.toFixed(2)} USDT.`, accion: 'informativa', entidadId: `plan-aprobado:${u.id}:${Date.now()}`, metadata: { plan: target.name, cost } })).catch(() => {});
                 return res.json({ message: 'Solicitud aprobada, plan activado y saldo descontado', user: result.rows[0], request: item, plan: target, cost });
             }
             item.estado = 'rechazado'; item.fechaRespuesta = new Date().toISOString();
